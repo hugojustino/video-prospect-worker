@@ -154,6 +154,16 @@ async function scheduleWebhookRetry(jobId, result) {
   }
 }
 
+// Copia o MP4 final para uma pasta do computador (padrão: Vídeos\\VideoProspect)
+async function saveLocal(jobId, file, label) {
+  const dir = process.env.SAVE_DIR || path.join(os.homedir(), "Videos", "VideoProspect");
+  await fsp.mkdir(dir, { recursive: true });
+  const safe = String(label || "video").replace(/[^\w.-]/g, "_").slice(0, 60);
+  const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
+  await fsp.copyFile(file, path.join(dir, `${safe}_${stamp}.mp4`));
+  logJob(jobId, "MP4 salvo na pasta do computador");
+}
+
 async function processJob(jobId) {
   logJob(jobId, "Carregando tarefa");
   const spec = await app("job", { job_id: jobId });
@@ -196,6 +206,14 @@ async function processJob(jobId) {
         }
         const p = await uploadRender(jobId, out);
         await event(jobId, { type: "render_uploaded", render_path: p });
+      }
+      const output = spec.output ?? { youtube: true, saveLocal: false };
+      if (output.saveLocal) await saveLocal(jobId, out, spec.file_label);
+      if (!output.youtube) {
+        const r = await app("event", { job_id: jobId, type: "local_done" });
+        logJob(jobId, "Vídeo pronto sem envio ao YouTube");
+        if (r?.webhook?.retry_in_ms) scheduleWebhookRetry(jobId, r.webhook);
+        return;
       }
       await event(jobId, { type: "status", status: "enviando_youtube" });
       try {
